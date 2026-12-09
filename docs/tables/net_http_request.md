@@ -13,6 +13,7 @@ The `net_http_request` table provides insights into HTTP requests and responses 
 
 **Important Notes**
 - You must specify the `url` column in the `where` clause to query this table.
+- To send a credential without writing it in the query, set it as a header from an environment variable in the connection config (`request_headers_from_env`, see the plugin's configuration docs).
 
 ## Examples
 
@@ -153,6 +154,31 @@ where
     "authorization": "Basic YWxhZGRpbjpvcGVuc2VzYW2l",
     "accept": ["application/json", "application/xml"]
   }';
+```
+
+### Send a GET request with a credential from the connection config
+Call an API that needs a token without writing the token in the query. The connection `example_api` is configured with `request_headers_from_env` and `request_headers_url_prefixes`, so it adds the `Authorization` header, read from an environment variable, to requests under `https://api.example.com/`.
+
+```sql+postgres
+select
+  url,
+  response_status_code,
+  response_body
+from
+  example_api.net_http_request
+where
+  url = 'https://api.example.com/v1/items';
+```
+
+```sql+sqlite
+select
+  url,
+  response_status_code,
+  response_body
+from
+  example_api.net_http_request
+where
+  url = 'https://api.example.com/v1/items';
 ```
 
 ### Check for HTTP Strict Transport Security (HSTS) protection

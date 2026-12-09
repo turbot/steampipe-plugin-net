@@ -10,6 +10,16 @@ import (
 type netConfig struct {
 	Timeout   *int    `hcl:"timeout"`
 	DNSServer *string `hcl:"dns_server"`
+
+	// RequestHeadersFromEnv maps a request header name to the environment
+	// variable holding its value, for net_http_request. The value is read from
+	// the plugin's environment, so a secret such as an API token never has to
+	// appear in a query or in this file.
+	RequestHeadersFromEnv map[string]string `hcl:"request_headers_from_env,optional"`
+	// RequestHeadersURLPrefixes limits where those headers are sent: only to
+	// URLs under one of these prefixes (same scheme, host and port, and a path
+	// at or below the prefix's path). Required with request_headers_from_env.
+	RequestHeadersURLPrefixes []string `hcl:"request_headers_url_prefixes,optional"`
 }
 
 func ConfigInstance() interface{} {

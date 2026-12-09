@@ -70,4 +70,27 @@ connection "net" {
 }
 ```
 
+### Send credentials without putting them in queries
+
+`net_http_request` can add request headers whose values come from environment variables, so an API token never has to appear in a query or in a config file:
+
+```hcl
+connection "example_api" {
+  plugin = "net"
+
+  # Request header name = environment variable holding its value
+  request_headers_from_env     = { "Authorization" = "EXAMPLE_API_AUTHORIZATION" }
+  request_headers_url_prefixes = ["https://api.example.com/"]
+}
+```
+
+```sh
+export EXAMPLE_API_AUTHORIZATION="Bearer ..."
+```
+
+- The headers are only sent to URLs under `request_headers_url_prefixes`: same scheme, host and port, and a path at or below the prefix's path. They are removed from a redirect that leaves those URLs.
+- A header the query sets in `request_headers` takes precedence, and the `request_headers` column only shows the headers set in the query.
+- The variable is read from the environment the plugin runs in, so export it before starting Steampipe. An unset or empty variable makes the query fail rather than send the request without the header.
+- Header values are redacted from the plugin's debug logs.
+
 
