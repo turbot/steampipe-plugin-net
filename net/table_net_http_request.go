@@ -102,7 +102,14 @@ func listRequestResponses(ctx context.Context, d *plugin.QueryData, h *plugin.Hy
 	methods := baseRequestAttribute.Methods
 	headers := baseRequestAttribute.Headers
 	requestBody := baseRequestAttribute.RequestBody
-	client := &http.Client{}
+
+	// Headers from the connection config (request_headers_from_env), added to
+	// requests whose URL is under request_headers_url_prefixes.
+	configured, err := configuredHeadersFromConnection(GetConfig(d.Connection))
+	if err != nil {
+		logger.Error("listRequestResponses", "connection_config_error", err)
+		return nil, err
+	}
 
 	// Set true to follow the redirects
 	// Default set to true
@@ -116,12 +123,6 @@ func listRequestResponses(ctx context.Context, d *plugin.QueryData, h *plugin.Hy
 			case "=":
 				followRedirects = true
 			}
-		}
-	}
-
-	if !followRedirects {
-		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-			return http.ErrUseLastResponse
 		}
 	}
 
@@ -152,7 +153,11 @@ func listRequestResponses(ctx context.Context, d *plugin.QueryData, h *plugin.Hy
 		}
 
 		req = addRequestHeaders(req, headers)
-		logger.Debug("listRequestResponses", "request", req)
+		set := configured.apply(req)
+		// Never log a configured header's value.
+		logger.Debug("listRequestResponses", "method", req.Method, "url", req.URL.String(), "headers", redactedHeaders(req.Header, configured))
+
+		client := &http.Client{CheckRedirect: redirectPolicy(followRedirects, configured, set)}
 
 		item := tableNetWebRequestRow{
 			Url:             url,
