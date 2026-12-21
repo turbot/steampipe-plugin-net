@@ -166,34 +166,36 @@ where
 ```
 
 ### Test whether a server supports a specific key exchange group
-Offer only `X25519MLKEM768`. The handshake completes only if the server supports it.
+Offer only `X25519MLKEM768`. The handshake completes only if the server supports it, so `supported` is false for a server without post-quantum key exchange.
 
 ```sql+postgres
 select
   address,
   key_exchange_group,
-  handshake_completed,
-  error
+  bool_or(handshake_completed) as supported
 from
   net_tls_connection
 where
   address = 'cloudflare.com:443'
   and version = 'TLS v1.3'
-  and cipher_suite_name = 'TLS_AES_128_GCM_SHA256'
-  and key_exchange_group = 'X25519MLKEM768';
+  and key_exchange_group = 'X25519MLKEM768'
+group by
+  address,
+  key_exchange_group;
 ```
 
 ```sql+sqlite
 select
   address,
   key_exchange_group,
-  handshake_completed,
-  error
+  bool_or(handshake_completed) as supported
 from
   net_tls_connection
 where
   address = 'cloudflare.com:443'
   and version = 'TLS v1.3'
-  and cipher_suite_name = 'TLS_AES_128_GCM_SHA256'
-  and key_exchange_group = 'X25519MLKEM768';
+  and key_exchange_group = 'X25519MLKEM768'
+group by
+  address,
+  key_exchange_group;
 ```
