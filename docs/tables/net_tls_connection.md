@@ -37,6 +37,7 @@ where
   and cipher_suite_name = 'TLS_AES_128_GCM_SHA256';
 ```
 
+- You can also provide a `key_exchange_group` (e.g., `X25519MLKEM768`, `X25519`, `CurveP256`) to offer only that group. Without it, the client offers its default groups, which include the hybrid post-quantum `X25519MLKEM768`, and the column shows the group the server picked.
 - SSL protocols (e.g. SSL v3 and SSL v2) are not supported by this table.
 - This table supports a limited set of cipher suites, as defined by the [TLS package](https://pkg.go.dev/crypto/tls#pkg-constants).
 
@@ -131,4 +132,68 @@ where
   address = 'steampipe.io:443'
   and cipher_suite_name in ('TLS_RSA_WITH_RC4_128_SHA', 'TLS_RSA_WITH_3DES_EDE_CBC_SHA', 'TLS_RSA_WITH_AES_128_CBC_SHA256', 'TLS_ECDHE_ECDSA_WITH_RC4_128_SHA', 'TLS_ECDHE_RSA_WITH_RC4_128_SHA', 'TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA', 'TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256', 'TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256')
   and handshake_completed = 1;
+```
+
+### Check which key exchange group a server negotiates
+See whether a server picks hybrid post-quantum key exchange (`X25519MLKEM768`) when the client offers it. A classical group such as `X25519` means the server does not support post-quantum key exchange.
+
+```sql+postgres
+select
+  address,
+  version,
+  key_exchange_group,
+  key_exchange_group like '%MLKEM%' as post_quantum
+from
+  net_tls_connection
+where
+  address = 'cloudflare.com:443'
+  and version = 'TLS v1.3'
+  and handshake_completed;
+```
+
+```sql+sqlite
+select
+  address,
+  version,
+  key_exchange_group,
+  key_exchange_group like '%MLKEM%' as post_quantum
+from
+  net_tls_connection
+where
+  address = 'cloudflare.com:443'
+  and version = 'TLS v1.3'
+  and handshake_completed;
+```
+
+### Test whether a server supports a specific key exchange group
+Offer only `X25519MLKEM768`. The handshake completes only if the server supports it.
+
+```sql+postgres
+select
+  address,
+  key_exchange_group,
+  handshake_completed,
+  error
+from
+  net_tls_connection
+where
+  address = 'cloudflare.com:443'
+  and version = 'TLS v1.3'
+  and cipher_suite_name = 'TLS_AES_128_GCM_SHA256'
+  and key_exchange_group = 'X25519MLKEM768';
+```
+
+```sql+sqlite
+select
+  address,
+  key_exchange_group,
+  handshake_completed,
+  error
+from
+  net_tls_connection
+where
+  address = 'cloudflare.com:443'
+  and version = 'TLS v1.3'
+  and cipher_suite_name = 'TLS_AES_128_GCM_SHA256'
+  and key_exchange_group = 'X25519MLKEM768';
 ```
