@@ -26,6 +26,7 @@ func tableNetTLSConnection(ctx context.Context) *plugin.Table {
 				{Name: "address", Require: plugin.Required, Operators: []string{"="}},
 				{Name: "version", Require: plugin.Optional, Operators: []string{"="}},
 				{Name: "cipher_suite_name", Require: plugin.Optional, Operators: []string{"="}},
+				{Name: "key_exchange_group", Require: plugin.Optional, Operators: []string{"="}},
 			},
 		},
 		Columns: []*plugin.Column{
@@ -34,6 +35,7 @@ func tableNetTLSConnection(ctx context.Context) *plugin.Table {
 			{Name: "version", Type: proto.ColumnType_STRING, Description: "The TLS version used by the connection."},
 			{Name: "cipher_suite_name", Type: proto.ColumnType_STRING, Description: "The cipher suite negotiated for the connection."},
 			{Name: "cipher_suite_id", Type: proto.ColumnType_STRING, Description: "The ID of the cipher suite."},
+			{Name: "key_exchange_group", Type: proto.ColumnType_STRING, Description: "The key exchange group negotiated for the connection, e.g., X25519MLKEM768 (hybrid post-quantum), X25519 or CurveP256. Empty for a legacy RSA key exchange. If set in the where clause, the client offers only that group."},
 			{Name: "handshake_completed", Type: proto.ColumnType_BOOL, Description: "True if the handshake was successful."},
 			{Name: "error", Type: proto.ColumnType_STRING, Description: "Error message if the connection failed."},
 			{Name: "fallback_scsv_supported", Type: proto.ColumnType_BOOL, Description: "True if the TLS fallback SCSV is enabled to prevent protocol downgrade attacks.", Hydrate: checkFallbackSCSVSupport, Transform: transform.FromValue()},
@@ -48,6 +50,7 @@ type tlsConnectionRow struct {
 	Version            string `json:"version"`
 	CipherSuiteName    string `json:"cipher_suite_name"`
 	CipherSuiteID      string `json:"cipher_suite_id"`
+	KeyExchangeGroup   string `json:"key_exchange_group"`
 	ServerName         string `json:"server_name"`
 	HandshakeCompleted bool   `json:"handshake_completed"`
 	Error              string `json:"error"`
@@ -79,16 +82,25 @@ func tableNetTLSConnectionList(ctx context.Context, d *plugin.QueryData, h *plug
 		ciphers = getQualListValues(ctx, quals, "cipher_suite_name")
 	}
 
+	// By default, offer the client's default key exchange groups, which
+	// include the hybrid post-quantum X25519MLKEM768
+	groups := []string{""}
+	if d.EqualsQuals["key_exchange_group"] != nil {
+		groups = getQualListValues(ctx, quals, "key_exchange_group")
+	}
+
 	var wg sync.WaitGroup
 	for _, protocol := range protocols {
 		for _, cipher := range ciphers {
-			wg.Add(1)
-			go func(p string, c string) {
-				row := getTLSConnectionRowData(ctx, address, p, c)
-				d.StreamListItem(ctx, row)
+			for _, group := range groups {
+				wg.Add(1)
+				go func(p string, c string, g string) {
+					row := getTLSConnectionRowData(ctx, address, p, c, g)
+					d.StreamListItem(ctx, row)
 
-				wg.Done()
-			}(protocol, cipher)
+					wg.Done()
+				}(protocol, cipher, group)
+			}
 		}
 	}
 	wg.Wait()
@@ -96,15 +108,16 @@ func tableNetTLSConnectionList(ctx context.Context, d *plugin.QueryData, h *plug
 	return nil, nil
 }
 
-func getTLSConnectionRowData(ctx context.Context, address string, protocol string, cipher string) tlsConnectionRow {
+func getTLSConnectionRowData(ctx context.Context, address string, protocol string, cipher string, group string) tlsConnectionRow {
 	r := tlsConnectionRow{
-		Version:         protocol,
-		CipherSuiteName: cipher,
-		CipherSuiteID:   fmt.Sprintf("0x%04x", constants.CipherSuites[cipher]),
+		Version:          protocol,
+		CipherSuiteName:  cipher,
+		CipherSuiteID:    fmt.Sprintf("0x%04x", constants.CipherSuites[cipher]),
+		KeyExchangeGroup: group,
 	}
 
 	if cipherSuiteIsSupported(protocol, cipher) {
-		conn, err := getTLSConnection(ctx, address, protocol, cipher)
+		conn, err := getTLSConnection(ctx, address, protocol, cipher, group)
 		if err == nil && conn != nil {
 			// Fetch the negotiated cipher suite from the connection state
 			state := conn.ConnectionState()
@@ -114,6 +127,13 @@ func getTLSConnectionRowData(ctx context.Context, address string, protocol strin
 			// Update the row with the negotiated cipher suite
 			r.CipherSuiteName = negotiatedCipherName
 			r.CipherSuiteID = fmt.Sprintf("0x%04x", negotiatedCipherID)
+
+			// Fetch the negotiated key exchange group. It is zero for a
+			// legacy RSA key exchange.
+			r.KeyExchangeGroup = ""
+			if state.CurveID != 0 {
+				r.KeyExchangeGroup = state.CurveID.String()
+			}
 
 			r.ServerName = state.ServerName
 			r.HandshakeCompleted = state.HandshakeComplete
@@ -130,7 +150,7 @@ func getTLSConnectionRowData(ctx context.Context, address string, protocol strin
 }
 
 // Initiate a TLS handshake and return TLS connection
-func getTLSConnection(ctx context.Context, address string, protocol string, cipher string) (*tls.Conn, error) {
+func getTLSConnection(ctx context.Context, address string, protocol string, cipher string, group string) (*tls.Conn, error) {
 	cfg := tls.Config{
 		Rand:               rand.Reader,
 		InsecureSkipVerify: true,
@@ -151,6 +171,15 @@ func getTLSConnection(ctx context.Context, address string, protocol string, ciph
 			return nil, fmt.Errorf("%s is not a valid cipher suite", cipher)
 		}
 		cfg.CipherSuites = []uint16{constants.CipherSuites[cipher]}
+	}
+
+	// Set key exchange group
+	if group != "" {
+		id, ok := constants.KeyExchangeGroups[group]
+		if !ok {
+			return nil, fmt.Errorf("%s is not a valid key exchange group. Possible values are: %s", group, keyExchangeGroupNames())
+		}
+		cfg.CurvePreferences = []tls.CurveID{id}
 	}
 
 	// Dial the TLS connection

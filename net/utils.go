@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/tls"
 	"net/http"
+	"sort"
+	"strings"
 	"time"
 	"unicode/utf8"
 
 	"golang.org/x/exp/slices"
 
 	"github.com/sethvargo/go-retry"
+	"github.com/turbot/steampipe-plugin-net/constants"
 	"github.com/turbot/steampipe-plugin-sdk/v6/grpc/proto"
 	"github.com/turbot/steampipe-plugin-sdk/v6/plugin"
 )
@@ -207,4 +210,14 @@ func retryHydrate(ctx context.Context, d *plugin.QueryData, hydrateData *plugin.
 	})
 
 	return hydrateResult, err
+}
+
+// List the key exchange groups the key_exchange_group qual accepts, sorted
+func keyExchangeGroupNames() string {
+	names := make([]string, 0, len(constants.KeyExchangeGroups))
+	for name := range constants.KeyExchangeGroups {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return strings.Join(names, ", ")
 }
